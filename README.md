@@ -20,14 +20,3 @@ npm start
 ```
 
 > **Note:** Scoop is optional — PackageHub automatically detects whether Scoop is installed and keeps WinGet/Chocolatey working seamlessly either way. Installing, updating, or uninstalling certain Chocolatey or machine-wide WinGet packages may require running as **Administrator**.
-
-## Uploading to GitHub
-
-1. Create a new empty repository on [GitHub](https://github.com/new) (e.g., `packagehub`).
-2. Run:
-
-```powershell
-git remote add origin https://github.com/<your-username>/packagehub.git
-git branch -M main
-git push -u origin main
-```
