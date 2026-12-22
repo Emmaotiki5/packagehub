@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>PackageHub</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Custom Titlebar -->
+  <header class="titlebar">
+    <div class="titlebar-brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/>
+          <path d="M3 7l9 5 9-5"/>
+          <path d="M12 22V12"/>
+        </svg>
+      </div>
+      <span class="brand-name">PackageHub</span>
+      <span class="brand-tag">WinGet &bull; Choco &bull; Scoop</span>
+    </div>
+
+    <div class="titlebar-search">
+      <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="11" cy="11" r="7"/>
+        <path d="M21 21l-4.35-4.35"/>
+      </svg>
+      <input
+        id="globalSearchInput"
+        type="text"
+        placeholder="Search WinGet and Chocolatey packages… (Ctrl+K)"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <kbd class="search-kbd">Ctrl K</kbd>
+    </div>
+
+    <div class="titlebar-spacer"></div>
+  </header>
+
+  <div class="app-shell">
+    <!-- Left Navigation Rail -->
+    <aside class="sidebar">
+      <nav class="nav-list" aria-label="Main navigation">
+        <button class="nav-item active" data-view="discover">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          </svg>
+          <span>Discover</span>
+        </button>
+
+        <button class="nav-item" data-view="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="11" cy="11" r="7"/>
+            <path d="M21 21l-4.35-4.35"/>
+          </svg>
+          <span>Browse</span>
+        </button>
+
+        <button class="nav-item" data-view="installed">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+          <span>Installed</span>
+          <span class="nav-badge hidden" id="updatesBadge">0</span>
+        </button>
+
+        <button class="nav-item" data-view="bundles">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M12 3v12"/>
+            <path d="M7 10l5 5 5-5"/>
+            <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+          </svg>
+          <span>Bundles</span>
+        </button>
+      </nav>
+
+      <div class="env-panel">
+        <div class="env-title">PACKAGE MANAGERS</div>
+        <div class="env-row" id="envWinget">
+          <span class="status-dot"></span>
+          <span class="env-name">WinGet</span>
+          <span class="env-version">Checking…</span>
+        </div>
+        <div class="env-row" id="envChoco">
+          <span class="status-dot"></span>
+          <span class="env-name">Chocolatey</span>
+          <span class="env-version">Checking…</span>
+        </div>
+        <div class="env-row" id="envScoop">
+          <span class="status-dot"></span>
+          <span class="env-name">Scoop</span>
+          <span class="env-version">Checking…</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Scroll Area -->
+    <main class="main-content" id="mainContent">
+      <!-- DISCOVER VIEW -->
+      <section class="view active" id="view-discover">
+        <div class="hero-banner">
+          <div class="hero-text">
+            <span class="hero-eyebrow">Windows Package Store</span>
+            <h1>Install, update &amp; manage apps effortlessly</h1>
+            <p>One modern Fluent storefront combining Microsoft WinGet and Chocolatey with live command streaming and portable backup bundles.</p>
+            <div class="hero-actions">
+              <button class="btn btn-primary" id="heroBrowseBtn">Browse Packages</button>
+              <button class="btn btn-ghost" id="heroInstalledBtn">Manage Installed</button>
+            </div>
+          </div>
+          <div class="hero-visual" aria-hidden="true">
+            <div class="hero-tile tile-a">VS</div>
+            <div class="hero-tile tile-b">WT</div>
+            <div class="hero-tile tile-c">PT</div>
+            <div class="hero-tile tile-d">VL</div>
+          </div>
+        </div>
+
+        <div class="section-header">
+          <h2>Explore Storefront</h2>
+          <div class="source-toggle" id="discoverSourceToggle">
+            <button class="seg-btn active" data-source="winget">WinGet</button>
+            <button class="seg-btn" data-source="choco">Chocolatey</button>
+            <button class="seg-btn" data-source="scoop">Scoop</button>
+          </div>
+        </div>
+
+        <div class="category-pills" id="categoryPills"></div>
+        <div class="app-grid" id="discoverGrid"></div>
+      </section>
+
+      <!-- SEARCH / BROWSE VIEW -->
+      <section class="view" id="view-search">
+        <div class="view-header">
+          <div>
+            <h2>Browse Packages</h2>
+            <p class="subtitle">Query live repositories from WinGet and Chocolatey side by side.</p>
+          </div>
+          <div class="source-toggle" id="searchSourceToggle">
+            <button class="seg-btn active" data-source="all">All</button>
+            <button class="seg-btn" data-source="winget">WinGet</button>
+            <button class="seg-btn" data-source="choco">Chocolatey</button>
+            <button class="seg-btn" data-source="scoop">Scoop</button>
+            <button class="seg-btn" data-source="msstore">MS Store</button>
+          </div>
+        </div>
+
+        <form class="search-bar-large" id="searchForm">
+          <input id="viewSearchInput" type="text" placeholder="Type a package name, e.g. vscode, python, ffmpeg, 7zip…" />
+          <button type="submit" class="btn btn-primary">Search</button>
+        </form>
+
+        <div class="quick-chips">
+          <span>Popular:</span>
+          <button class="chip" data-q="vscode">vscode</button>
+          <button class="chip" data-q="python">python</button>
+          <button class="chip" data-q="git">git</button>
+          <button class="chip" data-q="ffmpeg">ffmpeg</button>
+          <button class="chip" data-q="nodejs">nodejs</button>
+          <button class="chip" data-q="obsidian">obsidian</button>
+          <button class="chip" data-q="steam">steam</button>
+        </div>
+
+        <div id="searchStatus" class="inline-status hidden"></div>
+        <div id="searchResults" class="pkg-list">
+          <div class="empty-state">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <circle cx="11" cy="11" r="7"/>
+              <path d="M21 21l-4.35-4.35"/>
+            </svg>
+            <h3>Search both registries at once</h3>
+            <p>Enter a package name above or click a popular suggestion to browse results.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- INSTALLED VIEW -->
+      <section class="view" id="view-installed">
+        <div class="view-header">
+          <div>
+            <h2>Installed Packages</h2>
+            <p class="subtitle" id="installedSummary">View installed software and apply available updates.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-ghost" id="refreshInstalledBtn">Refresh</button>
+            <button class="btn btn-primary" id="updateAllWingetBtn">Update All WinGet</button>
+            <button class="btn btn-accent-choco" id="updateAllChocoBtn">Update All Choco</button>
+            <button class="btn btn-accent-scoop" id="updateAllScoopBtn">Update All Scoop</button>
+          </div>
+        </div>
+
+        <div class="toolbar-row">
+          <input id="installedFilterInput" class="filter-input" type="text" placeholder="Filter installed packages…" />
+          <div class="source-toggle" id="installedSourceToggle">
+            <button class="seg-btn active" data-source="all">All</button>
+            <button class="seg-btn" data-source="winget">WinGet</button>
+            <button class="seg-btn" data-source="choco">Chocolatey</button>
+            <button class="seg-btn" data-source="scoop">Scoop</button>
+          </div>
+          <label class="toggle-check">
+            <input type="checkbox" id="onlyUpdatesCheckbox" />
+            <span>Updates only</span>
+          </label>
+        </div>
+
+        <div id="installedStatus" class="inline-status hidden"></div>
+        <div id="installedList" class="pkg-list">
+          <div class="empty-state">
+            <h3>Loading installed packages…</h3>
+            <p>Scanning WinGet and Chocolatey inventories.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- BUNDLES VIEW -->
+      <section class="view" id="view-bundles">
+        <div class="view-header">
+          <div>
+            <h2>Bundles &amp; Backups</h2>
+            <p class="subtitle">Export your installed software list to a portable JSON file or restore apps on any Windows PC.</p>
+          </div>
+        </div>
+
+        <div class="bundle-cards">
+          <div class="bundle-card">
+            <div class="bundle-card-icon export">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M12 16V4"/>
+                <path d="M7 9l5-5 5 5"/>
+                <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+              </svg>
+            </div>
+            <h3>Export Installed Bundle</h3>
+            <p>Save your current WinGet and Chocolatey packages into a shareable JSON snapshot for backups or fresh setups.</p>
+            <button class="btn btn-primary" id="exportBundleBtn">Export JSON Bundle</button>
+          </div>
+
+          <div class="bundle-card">
+            <div class="bundle-card-icon import">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M12 4v12"/>
+                <path d="M7 11l5 5 5-5"/>
+                <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+              </svg>
+            </div>
+            <h3>Import &amp; Restore Bundle</h3>
+            <p>Load a previously exported PackageHub JSON bundle, pick the apps you want, and install them with one click.</p>
+            <button class="btn btn-ghost" id="importBundleBtn">Import JSON Bundle</button>
+          </div>
+        </div>
+
+        <div id="bundleFeedback" class="inline-status hidden"></div>
+
+        <div id="importedBundlePanel" class="imported-panel hidden">
+          <div class="section-header">
+            <h3 id="importedBundleTitle">Imported Packages</h3>
+            <div class="header-actions">
+              <button class="btn btn-ghost btn-sm" id="bundleSelectAllBtn">Toggle All</button>
+              <button class="btn btn-primary btn-sm" id="bundleInstallSelectedBtn">Install Selected</button>
+            </div>
+          </div>
+          <div id="importedBundleList" class="pkg-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Package Details Slide-over Drawer -->
+    <aside class="detail-drawer hidden" id="detailDrawer">
+      <div class="drawer-header">
+        <h3 id="drawerTitle">Package Details</h3>
+        <button class="icon-btn" id="closeDrawerBtn" title="Close">✕</button>
+      </div>
+      <div class="drawer-body" id="drawerBody">
+        <p class="subtitle">Loading metadata…</p>
+      </div>
+      <div class="drawer-footer" id="drawerFooter"></div>
+    </aside>
+  </div>
+
+  <!-- Collapsible Live Console Drawer -->
+  <div class="console-panel collapsed" id="consolePanel">
+    <div class="console-header" id="consoleToggleBar">
+      <div class="console-status-group">
+        <span class="console-indicator" id="consoleIndicator"></span>
+        <span class="console-label" id="consoleLabel">Activity Console — Ready</span>
+      </div>
+      <div class="console-actions">
+        <button class="btn btn-ghost btn-xs hidden" id="cancelJobBtn">Cancel</button>
+        <button class="btn btn-ghost btn-xs" id="clearConsoleBtn">Clear</button>
+        <button class="btn btn-ghost btn-xs" id="toggleConsoleBtn">Expand</button>
+      </div>
+    </div>
+    <pre class="console-output" id="consoleOutput">Ready. Install, update, or uninstall actions stream live output here.</pre>
+  </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

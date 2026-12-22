@@ -1,0 +1,16 @@
+{
+  "name": "packagehub",
+  "version": "1.0.0",
+  "description": "Modern Windows store & package manager for WinGet and Chocolatey",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "check": "node -e \"require('./src/main/catalog'); require('./src/main/parsers'); console.log('Modules loaded OK')\""
+  },
+  "keywords": ["winget", "chocolatey", "package-manager", "store", "windows"],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}

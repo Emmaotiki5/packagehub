@@ -1,0 +1,143 @@
+'use strict';
+
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { PackageService } = require('./packageService');
+const { CATEGORIES, CURATED_APPS } = require('./catalog');
+
+let mainWindow = null;
+const packageService = new PackageService();
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 980,
+    minHeight: 640,
+    backgroundColor: '#111318',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#111318',
+      symbolColor: '#e4e7ee',
+      height: 40,
+    },
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show();
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+function registerIpc() {
+  ipcMain.handle('env:get', async () => packageService.getEnvironment());
+
+  ipcMain.handle('catalog:get', () => ({
+    categories: CATEGORIES,
+    apps: CURATED_APPS,
+  }));
+
+  ipcMain.handle('packages:search', async (_event, { query, source }) => {
+    return packageService.search(query, source);
+  });
+
+  ipcMain.handle('packages:installed', async (_event, { source }) => {
+    return packageService.listInstalled(source);
+  });
+
+  ipcMain.handle('packages:details', async (_event, { source, id }) => {
+    return packageService.getDetails(source, id);
+  });
+
+  ipcMain.handle('packages:action', async (_event, payload) => {
+    return packageService.startJob(payload, (evt) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('packages:event', evt);
+      }
+    });
+  });
+
+  ipcMain.handle('packages:cancel', async (_event, jobId) => {
+    return packageService.cancelJob(jobId);
+  });
+
+  ipcMain.handle('bundle:export', async (_event, packages) => {
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export PackageHub Bundle',
+      defaultPath: `packagehub-bundle-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: 'PackageHub Bundle (JSON)', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+
+    const bundle = {
+      app: 'PackageHub',
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      count: Array.isArray(packages) ? packages.length : 0,
+      packages: (packages || []).map((p) => ({
+        source: p.source,
+        id: p.id,
+        name: p.name || p.id,
+        version: p.version || '',
+      })),
+    };
+
+    fs.writeFileSync(res.filePath, JSON.stringify(bundle, null, 2), 'utf8');
+    return { canceled: false, filePath: res.filePath, count: bundle.count };
+  });
+
+  ipcMain.handle('bundle:import', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Import PackageHub Bundle',
+      properties: ['openFile'],
+      filters: [{ name: 'PackageHub Bundle (JSON)', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
+      return { canceled: true };
+    }
+    const raw = fs.readFileSync(res.filePaths[0], 'utf8');
+    const parsed = JSON.parse(raw);
+    const packages = Array.isArray(parsed) ? parsed : parsed.packages;
+    if (!Array.isArray(packages)) {
+      throw new Error('Invalid bundle format: expected a "packages" array.');
+    }
+    return {
+      canceled: false,
+      filePath: res.filePaths[0],
+      packages: packages.filter((p) => p && ['winget', 'choco', 'scoop', 'msstore'].includes(p.source) && p.id),
+    };
+  });
+}
+
+app.whenReady().then(() => {
+  registerIpc();
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
