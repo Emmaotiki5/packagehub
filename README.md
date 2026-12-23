@@ -14,7 +14,8 @@ A modern dark Fluent / Windows 11 style Electron storefront and package manager 
 ## Getting Started
 
 ```powershell
-cd C:\Users\otiki\.gemini\antigravity\scratch\packagehub
+git clone https://github.com/Emmaotiki5/packagehub.git
+cd packagehub
 npm install
 npm start
 ```
