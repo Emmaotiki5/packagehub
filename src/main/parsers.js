@@ -115,6 +115,9 @@ function parseWingetShow(raw) {
     version: '',
     name: '',
     tags: [],
+    installerUrl: '',
+    installerType: '',
+    installerSha256: '',
   };
 
   let inDesc = false;
@@ -137,7 +140,7 @@ function parseWingetShow(raw) {
       continue;
     }
 
-    if (/^(Version|Publisher|Homepage|License|Description|Tags|Author|Publisher Url|License Url|Release Notes|Installer):/i.test(trimmed)) {
+    if (/^(Version|Publisher|Homepage|License|Description|Tags|Author|Publisher Url|License Url|Release Notes|Installer|Installer Type|Installer Url|Installer SHA256):/i.test(trimmed)) {
       inDesc = false;
       inTags = false;
       const idx = trimmed.indexOf(':');
@@ -148,6 +151,9 @@ function parseWingetShow(raw) {
       else if (key === 'publisher' || key === 'author') info.publisher = info.publisher || val;
       else if (key === 'homepage' || key === 'publisher url') info.homepage = info.homepage || val;
       else if (key === 'license') info.license = val;
+      else if (key === 'installer type') info.installerType = val.toLowerCase();
+      else if (key === 'installer url') info.installerUrl = val;
+      else if (key === 'installer sha256') info.installerSha256 = val.toLowerCase();
       else if (key === 'description') {
         inDesc = true;
         if (val) descLines.push(val);

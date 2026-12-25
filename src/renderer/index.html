@@ -37,6 +37,10 @@
       <kbd class="search-kbd">Ctrl K</kbd>
     </div>
 
+    <button class="turbo-pill active" id="turboTogglePill" title="Toggle IDM-style multi-connection downloads for WinGet (falls back to single-stream automatically)">
+      <span class="turbo-dot"></span>
+      <span id="turboToggleLabel">Turbo: ON (8×)</span>
+    </button>
     <div class="titlebar-spacer"></div>
   </header>
 
@@ -78,6 +82,14 @@
             <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
           </svg>
           <span>Bundles</span>
+        </button>
+
+        <button class="nav-item" data-view="downloads">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+          </svg>
+          <span>Downloads</span>
+          <span class="nav-badge hidden" id="downloadsBadge">0</span>
         </button>
       </nav>
 
@@ -267,6 +279,52 @@
             </div>
           </div>
           <div id="importedBundleList" class="pkg-list"></div>
+        </div>
+      </section>
+
+      <!-- DOWNLOADS (IDM ACCELERATOR) VIEW -->
+      <section class="view" id="view-downloads">
+        <div class="view-header">
+          <div>
+            <h2>Accelerated Downloads</h2>
+            <p class="subtitle">IDM-style multi-connection byte-range downloads via curl, with automatic single-stream fallback and SHA256 verification.</p>
+          </div>
+        </div>
+
+        <div class="accel-settings-card">
+          <div class="accel-setting-info">
+            <h3>Multi-Connection WinGet Engine</h3>
+            <p>When enabled (default), WinGet installs and updates extract the direct installer URL and download it across parallel curl connections. Falls back cleanly to standard single-stream WinGet whenever needed.</p>
+          </div>
+          <div class="accel-controls">
+            <label class="toggle-switch">
+              <input type="checkbox" id="accelEnabledCheckbox" checked />
+              <span>Enabled</span>
+            </label>
+            <select id="accelConnectionsSelect" class="select-input" title="Parallel connections">
+              <option value="4">4 connections</option>
+              <option value="8" selected>8 connections</option>
+              <option value="16">16 connections</option>
+            </select>
+          </div>
+        </div>
+
+        <form class="search-bar-large" id="directDownloadForm">
+          <input id="directUrlInput" type="url" placeholder="Paste any direct download URL (.exe, .msi, .zip, .iso, GitHub Release)…" required />
+          <button type="button" class="btn btn-ghost" id="probeUrlBtn">Check URL</button>
+          <button type="submit" class="btn btn-primary">Download</button>
+        </form>
+
+        <div id="probeStatus" class="inline-status hidden"></div>
+
+        <div id="downloadsList" class="pkg-list">
+          <div class="empty-state">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+            </svg>
+            <h3>No active or recent downloads</h3>
+            <p>Install any WinGet app with Turbo enabled, or paste a direct URL above to start a multi-connection download.</p>
+          </div>
         </div>
       </section>
     </main>

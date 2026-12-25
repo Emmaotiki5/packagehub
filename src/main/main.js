@@ -9,6 +9,44 @@ const { CATEGORIES, CURATED_APPS } = require('./catalog');
 let mainWindow = null;
 const packageService = new PackageService();
 
+const DEFAULT_SETTINGS = {
+  acceleratedWinget: true,
+  connections: 8,
+};
+
+function getSettingsPath() {
+  return path.join(app.getPath('userData'), 'settings.json');
+}
+
+function loadSettings() {
+  try {
+    const raw = fs.readFileSync(getSettingsPath(), 'utf8');
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+  } catch (_) {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+function saveSettings(next) {
+  const merged = { ...loadSettings(), ...next };
+  fs.mkdirSync(path.dirname(getSettingsPath()), { recursive: true });
+  fs.writeFileSync(getSettingsPath(), JSON.stringify(merged, null, 2), 'utf8');
+  return merged;
+}
+
+const gotTheLock = app.requestSingleInstanceLock();
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -22,7 +60,7 @@ function createWindow() {
       symbolColor: '#e4e7ee',
       height: 40,
     },
-    show: false,
+    show: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -32,10 +70,6 @@ function createWindow() {
   });
 
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-
-  mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
-  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) {
@@ -69,16 +103,72 @@ function registerIpc() {
     return packageService.getDetails(source, id);
   });
 
+  ipcMain.handle('settings:get', () => loadSettings());
+  ipcMain.handle('settings:save', (_event, next) => saveSettings(next));
+
   ipcMain.handle('packages:action', async (_event, payload) => {
-    return packageService.startJob(payload, (evt) => {
+    const settings = loadSettings();
+    const send = (channel, evt) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('packages:event', evt);
+        mainWindow.webContents.send(channel, evt);
       }
-    });
+    };
+    return packageService.startJob(
+      {
+        ...payload,
+        accelerated: payload.accelerated ?? settings.acceleratedWinget,
+        connections: payload.connections ?? settings.connections,
+      },
+      (evt) => send('packages:event', evt),
+      (evt) => send('downloader:event', evt)
+    );
   });
 
   ipcMain.handle('packages:cancel', async (_event, jobId) => {
     return packageService.cancelJob(jobId);
+  });
+
+  ipcMain.handle('downloader:probe', async (_event, url) => {
+    return packageService.downloader.probeUrl(url);
+  });
+
+  ipcMain.handle('downloader:start', async (_event, { url, connections }) => {
+    const settings = loadSettings();
+    const probe = await packageService.downloader.probeUrl(url);
+    const defaultName = (probe.ok && probe.filename) ? probe.filename : 'download.bin';
+    const save = await dialog.showSaveDialog(mainWindow, {
+      title: 'Save Accelerated Download',
+      defaultPath: path.join(app.getPath('downloads'), defaultName),
+    });
+    if (save.canceled || !save.filePath) return { canceled: true };
+
+    const dlId = packageService.downloader.nextId('dl');
+    const send = (evt) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('downloader:event', evt);
+      }
+    };
+
+    // Run asynchronously so UI receives live events immediately
+    packageService.downloader.downloadAccelerated(
+      {
+        id: dlId,
+        url,
+        destPath: save.filePath,
+        connections: connections ?? settings.connections,
+        label: path.basename(save.filePath),
+      },
+      send
+    );
+    return { canceled: false, id: dlId, destPath: save.filePath };
+  });
+
+  ipcMain.handle('downloader:cancel', (_event, dlId) => {
+    return packageService.downloader.cancel(dlId);
+  });
+
+  ipcMain.handle('shell:reveal', (_event, filePath) => {
+    if (filePath) shell.showItemInFolder(filePath);
   });
 
   ipcMain.handle('bundle:export', async (_event, packages) => {

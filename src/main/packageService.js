@@ -1,6 +1,9 @@
 'use strict';
 
 const { spawn } = require('child_process');
+const os = require('os');
+const path = require('path');
+const { CurlDownloader, inferFilename } = require('./downloader');
 const {
   cleanOutput,
   parseWingetSearch,
@@ -19,6 +22,8 @@ class PackageService {
   constructor() {
     this.activeJobs = new Map();
     this.jobSeq = 1;
+    this.downloader = new CurlDownloader();
+    this.downloadDir = path.join(os.tmpdir(), 'packagehub-downloads');
   }
 
   /**
@@ -291,9 +296,176 @@ class PackageService {
 
   /**
    * Execute an install / upgrade / uninstall / upgradeAll command with live log streaming.
+   * For WinGet install/upgrade with `accelerated` enabled (default), attempts multi-connection
+   * curl download + SHA256 verification first, falling back cleanly to standard winget CLI.
    */
-  startJob({ action, source, id, name }, onEvent) {
+  startJob({ action, source, id, name, accelerated = true, connections = 8 }, onEvent, onDownloadEvent) {
     const jobId = `job-${this.jobSeq++}`;
+
+    // Accelerated WinGet path (default for single-package install / upgrade)
+    if (
+      source === 'winget' &&
+      (action === 'install' || action === 'upgrade') &&
+      id &&
+      accelerated !== false
+    ) {
+      const label = `${action === 'upgrade' ? 'Updating' : 'Installing'} ${name || id} (WinGet Turbo)`;
+      const state = { cancelled: false, dlId: null, child: null };
+      this.activeJobs.set(jobId, state);
+
+      (async () => {
+        onEvent({
+          type: 'start',
+          jobId,
+          label,
+          action,
+          source,
+          id,
+          command: `[Turbo ${connections}x] Resolving direct Installer Url for ${id}…`,
+          timestamp: Date.now(),
+        });
+
+        try {
+          const details = await this.getDetails('winget', id);
+          if (state.cancelled) {
+            onEvent({ type: 'done', jobId, code: -1, success: false, error: 'Cancelled by user.', timestamp: Date.now() });
+            this.activeJobs.delete(jobId);
+            return;
+          }
+
+          const url = details && details.installerUrl;
+          const type = (details && details.installerType) || '';
+          const sha256 = (details && details.installerSha256) || null;
+          const isDirectInstaller =
+            url &&
+            /^https?:\/\//i.test(url) &&
+            !/(msix|appx|zip|portable)/i.test(type) &&
+            !/\.(zip|msix|appx|msixbundle)$/i.test(url.split('?')[0]);
+
+          if (!isDirectInstaller) {
+            onEvent({
+              type: 'output',
+              jobId,
+              stream: 'stdout',
+              text: `[Turbo] No direct EXE/MSI Installer Url available${type ? ` (type: ${type})` : ''}. Falling back to standard WinGet…\n`,
+              timestamp: Date.now(),
+            });
+            this._spawnStandardJob(jobId, { action, source, id, name }, onEvent);
+            return;
+          }
+
+          const filename = inferFilename(url);
+          const destPath = path.join(this.downloadDir, filename);
+          onEvent({
+            type: 'output',
+            jobId,
+            stream: 'stdout',
+            text: `[Turbo] Found Installer Url: ${url}\n[Turbo] Destination: ${destPath}\n`,
+            timestamp: Date.now(),
+          });
+
+          const dlId = this.downloader.nextId('wg');
+          state.dlId = dlId;
+
+          const dlRes = await this.downloader.downloadAccelerated(
+            { id: dlId, url, destPath, connections, sha256, label: `${name || id} installer` },
+            (evt) => {
+              if (typeof onDownloadEvent === 'function') onDownloadEvent(evt);
+              if (evt.type === 'start') {
+                onEvent({
+                  type: 'output',
+                  jobId,
+                  stream: 'stdout',
+                  text: evt.mode === 'multipart'
+                    ? `[Turbo] Downloading with ${evt.connections} parallel curl connections (${(evt.totalBytes / (1024 * 1024)).toFixed(1)} MB)…\n`
+                    : `[Turbo] Single-stream fallback (${evt.fallbackReason || 'range unsupported'})…\n`,
+                  timestamp: Date.now(),
+                });
+              } else if (evt.type === 'status') {
+                onEvent({ type: 'output', jobId, stream: 'stdout', text: `[Turbo] ${evt.message}\n`, timestamp: Date.now() });
+              }
+            }
+          );
+
+          state.dlId = null;
+
+          if (state.cancelled || dlRes.cancelled) {
+            onEvent({ type: 'done', jobId, code: -1, success: false, error: 'Cancelled by user.', timestamp: Date.now() });
+            this.activeJobs.delete(jobId);
+            return;
+          }
+
+          if (!dlRes.ok) {
+            onEvent({
+              type: 'output',
+              jobId,
+              stream: 'stderr',
+              text: `[Turbo] Accelerated download failed (${dlRes.error}). Falling back to standard WinGet…\n`,
+              timestamp: Date.now(),
+            });
+            this._spawnStandardJob(jobId, { action, source, id, name }, onEvent);
+            return;
+          }
+
+          onEvent({
+            type: 'output',
+            jobId,
+            stream: 'stdout',
+            text: `[Turbo] Download complete${dlRes.verified ? ' & SHA256 verified' : ''}. Launching installer…\n`,
+            timestamp: Date.now(),
+          });
+
+          const isMsi = /\.msi$/i.test(destPath) || type === 'msi' || type === 'wix';
+          const instCmd = isMsi ? 'msiexec.exe' : destPath;
+          const instArgs = isMsi ? ['/i', destPath, '/passive', '/norestart'] : [];
+
+          const child = spawn(instCmd, instArgs, { windowsHide: false, shell: false });
+          state.child = child;
+          child.on('error', (err) => {
+            this.activeJobs.delete(jobId);
+            onEvent({
+              type: 'done',
+              jobId,
+              code: -1,
+              success: false,
+              error: `Failed to launch installer: ${err.message}`,
+              timestamp: Date.now(),
+            });
+          });
+          child.on('close', (code) => {
+            this.activeJobs.delete(jobId);
+            onEvent({
+              type: 'done',
+              jobId,
+              code: code ?? 0,
+              success: code === 0,
+              timestamp: Date.now(),
+            });
+          });
+        } catch (err) {
+          if (state.cancelled) {
+            onEvent({ type: 'done', jobId, code: -1, success: false, error: 'Cancelled by user.', timestamp: Date.now() });
+            this.activeJobs.delete(jobId);
+            return;
+          }
+          onEvent({
+            type: 'output',
+            jobId,
+            stream: 'stderr',
+            text: `[Turbo] Error (${err.message}). Falling back to standard WinGet…\n`,
+            timestamp: Date.now(),
+          });
+          this._spawnStandardJob(jobId, { action, source, id, name }, onEvent);
+        }
+      })();
+
+      return { jobId, label };
+    }
+
+    return this._spawnStandardJob(jobId, { action, source, id, name }, onEvent, true);
+  }
+
+  _spawnStandardJob(jobId, { action, source, id, name }, onEvent, emitStart = false) {
     let command = '';
     let args = [];
     let label = '';
@@ -350,16 +522,26 @@ class PackageService {
       throw new Error(`Unsupported action: ${action} on ${source}`);
     }
 
-    onEvent({
-      type: 'start',
-      jobId,
-      label,
-      action,
-      source,
-      id: id || 'all',
-      command: `${command} ${args.join(' ')}`,
-      timestamp: Date.now(),
-    });
+    if (emitStart) {
+      onEvent({
+        type: 'start',
+        jobId,
+        label,
+        action,
+        source,
+        id: id || 'all',
+        command: `${command} ${args.join(' ')}`,
+        timestamp: Date.now(),
+      });
+    } else {
+      onEvent({
+        type: 'output',
+        jobId,
+        stream: 'stdout',
+        text: `> ${command} ${args.join(' ')}\n`,
+        timestamp: Date.now(),
+      });
+    }
 
     const child = spawn(command, args, {
       windowsHide: true,
@@ -406,10 +588,16 @@ class PackageService {
   }
 
   cancelJob(jobId) {
-    const child = this.activeJobs.get(jobId);
-    if (!child) return false;
+    const entry = this.activeJobs.get(jobId);
+    if (!entry) return false;
     try {
-      child.kill();
+      if (typeof entry.kill === 'function') {
+        entry.kill();
+      } else {
+        entry.cancelled = true;
+        if (entry.dlId) this.downloader.cancel(entry.dlId);
+        if (entry.child) entry.child.kill();
+      }
       this.activeJobs.delete(jobId);
       return true;
     } catch (_) {

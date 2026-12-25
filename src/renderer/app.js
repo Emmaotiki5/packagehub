@@ -12,6 +12,8 @@ const state = {
   installedLoaded: false,
   importedPackages: [],
   activeJobId: null,
+  settings: { acceleratedWinget: true, connections: 8 },
+  downloads: new Map(),
 };
 
 const api = window.packageHub;
@@ -482,10 +484,188 @@ async function triggerAction(payload) {
   }
   expandConsole(true);
   try {
-    await api.runAction(payload);
+    await api.runAction({
+      ...payload,
+      accelerated: state.settings.acceleratedWinget,
+      connections: state.settings.connections,
+    });
   } catch (err) {
     showToast(`Action failed: ${err.message}`, 'error');
   }
+}
+
+// ------------------------------------------------------------------
+// Accelerated Downloads & Turbo Settings
+// ------------------------------------------------------------------
+function fmtBytes(bytes) {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${bytes} B`;
+}
+
+function fmtSpeed(bps) {
+  if (!bps || bps <= 0) return '0 KB/s';
+  if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(2)} MB/s`;
+  return `${(bps / 1024).toFixed(0)} KB/s`;
+}
+
+function syncTurboUi() {
+  const pill = $('turboTogglePill');
+  const label = $('turboToggleLabel');
+  const chk = $('accelEnabledCheckbox');
+  const sel = $('accelConnectionsSelect');
+  const on = Boolean(state.settings.acceleratedWinget);
+  const conns = Number(state.settings.connections) || 8;
+
+  if (pill) pill.classList.toggle('active', on);
+  if (label) label.textContent = on ? `Turbo: ON (${conns}×)` : 'Turbo: OFF';
+  if (chk) chk.checked = on;
+  if (sel) sel.value = String(conns);
+}
+
+async function loadSettings() {
+  try {
+    const s = await api.getSettings();
+    if (s) state.settings = { ...state.settings, ...s };
+  } catch (_) {}
+  syncTurboUi();
+}
+
+async function updateSettings(patch) {
+  state.settings = { ...state.settings, ...patch };
+  syncTurboUi();
+  try {
+    await api.saveSettings(state.settings);
+  } catch (_) {}
+}
+
+function updateDownloadsBadge() {
+  let active = 0;
+  for (const d of state.downloads.values()) {
+    if (d.status === 'active' || d.status === 'probing' || d.status === 'merging' || d.status === 'verifying') {
+      active++;
+    }
+  }
+  const badge = $('downloadsBadge');
+  if (!badge) return;
+  badge.textContent = String(active);
+  badge.classList.toggle('hidden', active === 0);
+}
+
+function renderDownloads() {
+  const container = $('downloadsList');
+  if (!container) return;
+  const items = Array.from(state.downloads.values()).reverse();
+  if (items.length === 0) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+        </svg>
+        <h3>No active or recent downloads</h3>
+        <p>Install any WinGet app with Turbo enabled, or paste a direct URL above to start a multi-connection download.</p>
+      </div>`;
+    return;
+  }
+
+  container.innerHTML = items
+    .map((d) => {
+      const pct = d.totalBytes > 0 ? Math.min(100, Math.round((d.downloadedBytes / d.totalBytes) * 100)) : (d.status === 'done' ? 100 : 0);
+      const isActive = ['probing', 'active', 'merging', 'verifying'].includes(d.status);
+      const modeBadge = d.mode === 'multipart'
+        ? `<span class="badge badge-winget">Multi-Part ${d.connections}×</span>`
+        : `<span class="badge badge-choco">Single-Stream</span>`;
+      const fillCls = d.status === 'done' ? 'done' : d.status === 'error' ? 'error' : '';
+      const metaText = d.status === 'done'
+        ? `Complete • ${fmtBytes(d.totalBytes)}${d.verified ? ' • SHA256 OK' : ''}`
+        : d.status === 'error'
+          ? (d.error || 'Failed')
+          : d.status === 'probing' || d.status === 'merging' || d.status === 'verifying'
+            ? (d.message || d.status)
+            : `${fmtBytes(d.downloadedBytes)} / ${d.totalBytes > 0 ? fmtBytes(d.totalBytes) : '?'} (${pct}%) • ${fmtSpeed(d.speedBps)}${d.etaSec != null ? ` • ETA ${d.etaSec}s` : ''}`;
+
+      const chunksHtml = d.chunks && d.chunks.length > 1
+        ? `<div class="chunk-grid">${d.chunks
+            .map((c) => {
+              const cp = c.expected > 0 ? Math.min(100, Math.round((c.downloaded / c.expected) * 100)) : 0;
+              return `<div class="chunk-bar" title="Chunk ${c.index + 1}: ${cp}%"><div class="chunk-fill" style="width:${cp}%"></div></div>`;
+            })
+            .join('')}</div>`
+        : '';
+
+      return `
+        <div class="dl-card">
+          <div class="dl-card-top">
+            <div class="dl-title-row">
+              <span>${escapeHtml(d.label || d.id)}</span>
+              ${d.mode ? modeBadge : ''}
+            </div>
+            <div class="pkg-actions">
+              ${isActive ? `<button class="btn btn-danger btn-xs" data-dl-cancel="${escapeHtml(d.id)}">Cancel</button>` : ''}
+              ${d.status === 'done' && d.destPath ? `<button class="btn btn-ghost btn-xs" data-dl-reveal="${escapeHtml(d.destPath)}">Show File</button>` : ''}
+            </div>
+          </div>
+          <div class="dl-progress-track"><div class="dl-progress-fill ${fillCls}" style="width:${pct}%"></div></div>
+          ${chunksHtml}
+          <div class="dl-meta">${escapeHtml(metaText)}</div>
+        </div>`;
+    })
+    .join('');
+
+  container.querySelectorAll('[data-dl-cancel]').forEach((btn) => {
+    btn.addEventListener('click', () => api.cancelDownload(btn.dataset.dlCancel));
+  });
+  container.querySelectorAll('[data-dl-reveal]').forEach((btn) => {
+    btn.addEventListener('click', () => api.revealFile(btn.dataset.dlReveal));
+  });
+}
+
+function wireDownloadEvents() {
+  api.onDownloadEvent((evt) => {
+    const existing = state.downloads.get(evt.id) || {
+      id: evt.id,
+      label: evt.label || evt.id,
+      status: 'probing',
+      downloadedBytes: 0,
+      totalBytes: 0,
+      speedBps: 0,
+      etaSec: null,
+      chunks: [],
+    };
+
+    if (evt.type === 'status') {
+      existing.status = evt.status;
+      existing.message = evt.message;
+    } else if (evt.type === 'start') {
+      existing.status = 'active';
+      existing.mode = evt.mode;
+      existing.connections = evt.connections;
+      existing.totalBytes = evt.totalBytes || 0;
+      existing.destPath = evt.destPath;
+      existing.chunks = evt.chunks || [];
+    } else if (evt.type === 'progress') {
+      existing.status = 'active';
+      existing.downloadedBytes = evt.downloadedBytes;
+      existing.totalBytes = evt.totalBytes || existing.totalBytes;
+      existing.speedBps = evt.speedBps;
+      existing.etaSec = evt.etaSec;
+      existing.chunks = evt.chunks || existing.chunks;
+    } else if (evt.type === 'done') {
+      existing.status = evt.success ? 'done' : 'error';
+      existing.destPath = evt.destPath || existing.destPath;
+      existing.totalBytes = evt.totalBytes || existing.totalBytes;
+      existing.downloadedBytes = evt.success ? existing.totalBytes : existing.downloadedBytes;
+      existing.verified = evt.verified;
+      existing.error = evt.error;
+      if (evt.success) showToast(`Download complete: ${existing.label}`, 'success');
+    }
+
+    state.downloads.set(evt.id, existing);
+    updateDownloadsBadge();
+    renderDownloads();
+  });
 }
 
 function wirePackageEvents() {
@@ -620,7 +800,52 @@ function init() {
     }
   });
 
+  // Turbo toggle & Downloads view
+  $('turboTogglePill').addEventListener('click', () => {
+    const next = !state.settings.acceleratedWinget;
+    updateSettings({ acceleratedWinget: next });
+    showToast(
+      next
+        ? `Turbo multi-connection enabled (${state.settings.connections}× curl)`
+        : 'Turbo disabled — using standard single-stream WinGet',
+      'info'
+    );
+  });
+  $('accelEnabledCheckbox').addEventListener('change', (e) => {
+    updateSettings({ acceleratedWinget: e.target.checked });
+  });
+  $('accelConnectionsSelect').addEventListener('change', (e) => {
+    updateSettings({ connections: Number(e.target.value) });
+  });
+  $('probeUrlBtn').addEventListener('click', async () => {
+    const url = $('directUrlInput').value.trim();
+    if (!url) return;
+    setStatus('probeStatus', 'Checking URL headers and byte-range support…');
+    const info = await api.probeUrl(url);
+    if (!info.ok) {
+      setStatus('probeStatus', `Could not probe URL: ${info.error}`, 'error');
+      return;
+    }
+    setStatus(
+      'probeStatus',
+      `${info.filename} • ${info.totalBytes ? fmtBytes(info.totalBytes) : 'Unknown size'} • ${info.acceptRanges ? 'Multi-part supported ✓' : 'Single-stream fallback'}`,
+      info.acceptRanges ? 'success' : 'info'
+    );
+  });
+  $('directDownloadForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const url = $('directUrlInput').value.trim();
+    if (!url) return;
+    const res = await api.startDownload({ url, connections: state.settings.connections });
+    if (!res.canceled) {
+      showToast('Accelerated download started!', 'info');
+      $('directUrlInput').value = '';
+    }
+  });
+
   wirePackageEvents();
+  wireDownloadEvents();
+  loadSettings();
   loadEnvironment();
   loadCatalog();
 }
