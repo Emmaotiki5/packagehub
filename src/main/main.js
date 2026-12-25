@@ -163,8 +163,30 @@ function registerIpc() {
     return { canceled: false, id: dlId, destPath: save.filePath };
   });
 
+  ipcMain.handle('downloader:list', () => {
+    return packageService.downloader.listDownloads();
+  });
+
+  ipcMain.handle('downloader:pause', (_event, dlId) => {
+    return packageService.downloader.pause(dlId);
+  });
+
+  ipcMain.handle('downloader:resume', (_event, dlId) => {
+    const send = (evt) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('downloader:event', evt);
+      }
+    };
+    packageService.downloader.resume(dlId, send);
+    return { started: true };
+  });
+
   ipcMain.handle('downloader:cancel', (_event, dlId) => {
     return packageService.downloader.cancel(dlId);
+  });
+
+  ipcMain.handle('downloader:remove', (_event, dlId) => {
+    return packageService.downloader.removeDownload(dlId);
   });
 
   ipcMain.handle('shell:reveal', (_event, filePath) => {
@@ -220,12 +242,17 @@ function registerIpc() {
 }
 
 app.whenReady().then(() => {
+  packageService.downloader.setStorePath(path.join(app.getPath('userData'), 'downloads.json'));
   registerIpc();
   createWindow();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on('before-quit', () => {
+  packageService.downloader.pauseAllActive();
 });
 
 app.on('window-all-closed', () => {

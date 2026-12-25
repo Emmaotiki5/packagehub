@@ -574,17 +574,21 @@ function renderDownloads() {
     .map((d) => {
       const pct = d.totalBytes > 0 ? Math.min(100, Math.round((d.downloadedBytes / d.totalBytes) * 100)) : (d.status === 'done' ? 100 : 0);
       const isActive = ['probing', 'active', 'merging', 'verifying'].includes(d.status);
+      const isPaused = d.status === 'paused';
+      const isResumable = isPaused || d.status === 'error';
       const modeBadge = d.mode === 'multipart'
-        ? `<span class="badge badge-winget">Multi-Part ${d.connections}×</span>`
+        ? `<span class="badge badge-winget">Multi-Part ${d.connections || (d.chunks ? d.chunks.length : 8)}×</span>`
         : `<span class="badge badge-choco">Single-Stream</span>`;
       const fillCls = d.status === 'done' ? 'done' : d.status === 'error' ? 'error' : '';
       const metaText = d.status === 'done'
         ? `Complete • ${fmtBytes(d.totalBytes)}${d.verified ? ' • SHA256 OK' : ''}`
-        : d.status === 'error'
-          ? (d.error || 'Failed')
-          : d.status === 'probing' || d.status === 'merging' || d.status === 'verifying'
-            ? (d.message || d.status)
-            : `${fmtBytes(d.downloadedBytes)} / ${d.totalBytes > 0 ? fmtBytes(d.totalBytes) : '?'} (${pct}%) • ${fmtSpeed(d.speedBps)}${d.etaSec != null ? ` • ETA ${d.etaSec}s` : ''}`;
+        : isPaused
+          ? `Paused • ${fmtBytes(d.downloadedBytes)} / ${d.totalBytes > 0 ? fmtBytes(d.totalBytes) : '?'} (${pct}%)`
+          : d.status === 'error'
+            ? (d.error || 'Failed')
+            : d.status === 'probing' || d.status === 'merging' || d.status === 'verifying'
+              ? (d.message || d.status)
+              : `${fmtBytes(d.downloadedBytes)} / ${d.totalBytes > 0 ? fmtBytes(d.totalBytes) : '?'} (${pct}%) • ${fmtSpeed(d.speedBps)}${d.etaSec != null ? ` • ETA ${d.etaSec}s` : ''}`;
 
       const chunksHtml = d.chunks && d.chunks.length > 1
         ? `<div class="chunk-grid">${d.chunks
@@ -601,10 +605,14 @@ function renderDownloads() {
             <div class="dl-title-row">
               <span>${escapeHtml(d.label || d.id)}</span>
               ${d.mode ? modeBadge : ''}
+              ${isPaused ? '<span class="badge" style="background:rgba(251,191,36,0.16);color:#fbbf24;">Paused</span>' : ''}
             </div>
             <div class="pkg-actions">
-              ${isActive ? `<button class="btn btn-danger btn-xs" data-dl-cancel="${escapeHtml(d.id)}">Cancel</button>` : ''}
+              ${isActive ? `<button class="btn btn-ghost btn-xs" data-dl-pause="${escapeHtml(d.id)}">Pause</button>` : ''}
+              ${isResumable ? `<button class="btn btn-primary btn-xs" data-dl-resume="${escapeHtml(d.id)}">Resume</button>` : ''}
+              ${(isActive || isResumable) ? `<button class="btn btn-danger btn-xs" data-dl-cancel="${escapeHtml(d.id)}">Cancel</button>` : ''}
               ${d.status === 'done' && d.destPath ? `<button class="btn btn-ghost btn-xs" data-dl-reveal="${escapeHtml(d.destPath)}">Show File</button>` : ''}
+              ${!isActive ? `<button class="btn btn-ghost btn-xs" data-dl-remove="${escapeHtml(d.id)}" title="Remove from list">✕</button>` : ''}
             </div>
           </div>
           <div class="dl-progress-track"><div class="dl-progress-fill ${fillCls}" style="width:${pct}%"></div></div>
@@ -614,12 +622,45 @@ function renderDownloads() {
     })
     .join('');
 
+  container.querySelectorAll('[data-dl-pause]').forEach((btn) => {
+    btn.addEventListener('click', () => api.pauseDownload(btn.dataset.dlPause));
+  });
+  container.querySelectorAll('[data-dl-resume]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      api.resumeDownload(btn.dataset.dlResume);
+      showToast('Resuming download…', 'info');
+    });
+  });
   container.querySelectorAll('[data-dl-cancel]').forEach((btn) => {
-    btn.addEventListener('click', () => api.cancelDownload(btn.dataset.dlCancel));
+    btn.addEventListener('click', async () => {
+      await api.cancelDownload(btn.dataset.dlCancel);
+      state.downloads.delete(btn.dataset.dlCancel);
+      updateDownloadsBadge();
+      renderDownloads();
+    });
+  });
+  container.querySelectorAll('[data-dl-remove]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await api.removeDownload(btn.dataset.dlRemove);
+      state.downloads.delete(btn.dataset.dlRemove);
+      updateDownloadsBadge();
+      renderDownloads();
+    });
   });
   container.querySelectorAll('[data-dl-reveal]').forEach((btn) => {
     btn.addEventListener('click', () => api.revealFile(btn.dataset.dlReveal));
   });
+}
+
+async function loadSavedDownloads() {
+  try {
+    const items = await api.listDownloads();
+    for (const d of (items || [])) {
+      state.downloads.set(d.id, d);
+    }
+    updateDownloadsBadge();
+    renderDownloads();
+  } catch (_) {}
 }
 
 function wireDownloadEvents() {
@@ -638,11 +679,15 @@ function wireDownloadEvents() {
     if (evt.type === 'status') {
       existing.status = evt.status;
       existing.message = evt.message;
+      if (typeof evt.downloadedBytes === 'number') existing.downloadedBytes = evt.downloadedBytes;
+      if (typeof evt.totalBytes === 'number') existing.totalBytes = evt.totalBytes;
+      if (Array.isArray(evt.chunks)) existing.chunks = evt.chunks;
     } else if (evt.type === 'start') {
       existing.status = 'active';
       existing.mode = evt.mode;
       existing.connections = evt.connections;
       existing.totalBytes = evt.totalBytes || 0;
+      if (typeof evt.downloadedBytes === 'number') existing.downloadedBytes = evt.downloadedBytes;
       existing.destPath = evt.destPath;
       existing.chunks = evt.chunks || [];
     } else if (evt.type === 'progress') {
@@ -653,6 +698,12 @@ function wireDownloadEvents() {
       existing.etaSec = evt.etaSec;
       existing.chunks = evt.chunks || existing.chunks;
     } else if (evt.type === 'done') {
+      if (evt.cancelled) {
+        state.downloads.delete(evt.id);
+        updateDownloadsBadge();
+        renderDownloads();
+        return;
+      }
       existing.status = evt.success ? 'done' : 'error';
       existing.destPath = evt.destPath || existing.destPath;
       existing.totalBytes = evt.totalBytes || existing.totalBytes;
@@ -846,6 +897,7 @@ function init() {
   wirePackageEvents();
   wireDownloadEvents();
   loadSettings();
+  loadSavedDownloads();
   loadEnvironment();
   loadCatalog();
 }
